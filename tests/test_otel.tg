@@ -1,0 +1,152 @@
+# Tests for tigr-otel. Run from the repository root:
+#   daomai run --strict tests\test_otel.tg
+import sys
+import otel
+
+
+class T:
+    passed: int
+    failed: int
+
+    def __init__(self) -> None:
+        self.passed = 0
+        self.failed = 0
+
+    def check(self, name: str, cond: bool) -> None:
+        if cond:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print("FAIL " + name)
+
+    def eq_int(self, name: str, got: int, want: int) -> None:
+        if got == want:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print("FAIL " + name + " got=" + str(got) + " want=" + str(want))
+
+    def eq_str(self, name: str, got: str, want: str) -> None:
+        if got == want:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print("FAIL " + name + " got=" + got + " want=" + want)
+
+
+t: T = T()
+
+# --- varint encoding ----------------------------------------------------------
+
+def varint_bytes(v: int) -> list[int]:
+    out: list[int] = []
+    otel._proto.put_varint(out, v)
+    return out
+
+t.eq_int("varint 0 len", len(varint_bytes(0)), 1)
+t.eq_int("varint 0 val", varint_bytes(0)[0], 0)
+t.eq_int("varint 127 len", len(varint_bytes(127)), 1)
+t.eq_int("varint 127 val", varint_bytes(127)[0], 127)
+t.eq_int("varint 128 len", len(varint_bytes(128)), 2)
+t.eq_int("varint 128 b0", varint_bytes(128)[0], 128)
+t.eq_int("varint 128 b1", varint_bytes(128)[1], 1)
+t.eq_int("varint 300 len", len(varint_bytes(300)), 2)
+t.eq_int("varint 300 b0", varint_bytes(300)[0], 172)
+t.eq_int("varint 300 b1", varint_bytes(300)[1], 2)
+
+# --- ID helpers ---------------------------------------------------------------
+
+tid: str = otel.new_trace_id()
+t.eq_int("trace_id length", len(tid), 32)
+
+sid: str = otel.new_span_id()
+t.eq_int("span_id length", len(sid), 16)
+
+# --- now_ns -------------------------------------------------------------------
+
+ns: int = otel.now_ns()
+t.check("now_ns positive", ns > 0)
+
+# --- Tracer and Span ----------------------------------------------------------
+
+tr: otel.Tracer = otel.Tracer("test-service")
+
+root: otel.Span = tr.start_span("root-op")
+t.eq_int("root trace_id len", len(root.context.trace_id), 32)
+t.eq_int("root span_id len", len(root.context.span_id), 16)
+t.eq_str("root parent empty", root.parent_span_id, "")
+t.check("root start_time > 0", root.start_time_ns > 0)
+t.eq_int("root end_time is 0", root.end_time_ns, 0)
+t.eq_int("root status unset", root.status, otel.STATUS_UNSET)
+
+# set_attribute
+root.set_attribute("http.method", "GET")
+root.set_attribute("http.url", "https://example.com/api")
+t.eq_int("root attrs count", len(root.attributes), 2)
+t.eq_str("root attr key", root.attributes[0].key, "http.method")
+t.eq_str("root attr val", root.attributes[0].value, "GET")
+
+# add_event
+root.add_event("request-received")
+t.eq_int("root events count", len(root.events), 1)
+t.eq_str("root event name", root.events[0].name, "request-received")
+t.check("root event ts > 0", root.events[0].timestamp_ns > 0)
+
+# child span inherits trace_id
+child: otel.Span = tr.start_span("child-op", root)
+t.eq_str("child inherits trace_id", child.context.trace_id, root.context.trace_id)
+t.eq_str("child parent_span_id", child.parent_span_id, root.context.span_id)
+t.eq_int("child span_id len", len(child.context.span_id), 16)
+
+# set_status
+child.set_status(otel.STATUS_OK)
+t.eq_int("child status ok", child.status, otel.STATUS_OK)
+
+child.set_status(otel.STATUS_ERROR, "something went wrong")
+t.eq_int("child status error", child.status, otel.STATUS_ERROR)
+t.eq_str("child status message", child.status_message, "something went wrong")
+
+# end
+child.end()
+t.check("child end_time > 0", child.end_time_ns > 0)
+
+root.end()
+t.check("root end_time > 0", root.end_time_ns > 0)
+
+# tracer.spans() returns both
+all_spans: list[otel.Span] = tr.spans()
+t.eq_int("tracer has 2 spans", len(all_spans), 2)
+t.eq_str("first span name", all_spans[0].name, "root-op")
+t.eq_str("second span name", all_spans[1].name, "child-op")
+
+# tracer.clear()
+tr.clear()
+t.eq_int("tracer cleared", len(tr.spans()), 0)
+
+# --- OTLP encoding ------------------------------------------------------------
+
+tr2: otel.Tracer = otel.Tracer("otlp-test")
+s1: otel.Span = tr2.start_span("span-one")
+s1.set_attribute("key1", "value1")
+s1.add_event("event1")
+s1.end()
+
+s2: otel.Span = tr2.start_span("span-two", s1)
+s2.set_status(otel.STATUS_ERROR, "oops")
+s2.end()
+
+proto_bytes: list[int] = otel.encode_traces_otlp(tr2)
+t.check("encode_traces_otlp non-empty", len(proto_bytes) > 0)
+
+# The first byte should be a field tag for field 1, wire type 2 (LEN) = 0x0a
+t.eq_int("otlp first byte is field1-len tag", proto_bytes[0], 10)
+
+# --- STATUS constants ---------------------------------------------------------
+
+t.eq_int("STATUS_UNSET is 0", otel.STATUS_UNSET, 0)
+t.eq_int("STATUS_OK is 1", otel.STATUS_OK, 1)
+t.eq_int("STATUS_ERROR is 2", otel.STATUS_ERROR, 2)
+
+print("tigr-otel: passed=" + str(t.passed) + " failed=" + str(t.failed))
+if t.failed != 0:
+    sys.exit(1)

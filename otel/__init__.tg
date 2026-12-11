@@ -1,0 +1,14 @@
+"""tigr-otel: OpenTelemetry traces for Tigr.
+
+Create spans with a Tracer, record attributes and events, then export to
+OTLP protobuf bytes for forwarding to any OpenTelemetry collector.
+
+Port of opentelemetry-rust (Apache-2.0).
+Scope: traces only — spans, attributes, events, in-memory export, OTLP encoding.
+"""
+
+from otel._span import STATUS_UNSET, STATUS_OK, STATUS_ERROR
+from otel._span import Attribute, Event, SpanContext, Span, Tracer
+from otel._span import now_ns, new_trace_id, new_span_id
+from otel._otlp import encode_traces_otlp
+from otel._proto import make_buf, byte_at, set_byte

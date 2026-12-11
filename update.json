@@ -1,0 +1,8 @@
+{
+  "name": "tigr-otel",
+  "description": "OpenTelemetry for Tigr: create and export spans/traces, OTLP protobuf wire encoding. Port of opentelemetry-rust (Apache-2.0).",
+  "latest": "",
+  "versions": {},
+  "imports": ["otel"],
+  "verified_targets": []
+}

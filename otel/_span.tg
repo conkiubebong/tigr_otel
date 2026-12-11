@@ -1,0 +1,180 @@
+"""OpenTelemetry span data model: Attribute, Event, SpanContext, Span, Tracer.
+
+Spans are created through a Tracer and held in memory. Use encode_traces_otlp
+from _otlp.tg to serialise them to OTLP protobuf bytes for export.
+"""
+
+import time
+
+# Span status codes
+STATUS_UNSET: int = 0
+STATUS_OK: int = 1
+STATUS_ERROR: int = 2
+
+_HEX: str = "0123456789abcdef"
+
+
+# --------------------------------------------------------- time / ID helpers --
+
+
+def now_ns() -> int:
+    """Current Unix time in nanoseconds."""
+    return int(time.now() * 1000000000.0)
+
+
+def _h2(b: int) -> str:
+    """Two hex chars for a byte (0..255)."""
+    return _HEX[(b >> 4) & 15] + _HEX[b & 15]
+
+
+def _int64_hex(v: int) -> str:
+    """16 hex chars for a 64-bit int (big-endian byte order)."""
+    s: str = ""
+    i: int = 7
+    while i >= 0:
+        s = s + _h2((v >> (i * 8)) & 255)
+        i -= 1
+    return s
+
+
+def new_trace_id() -> str:
+    """Generate a 32-char hex trace ID from the current time."""
+    t: int = int(time.now() * 1000000000.0)
+    m: int = int(time.monotonic() * 1000000000.0)
+    return _int64_hex(t) + _int64_hex(m)
+
+
+def new_span_id() -> str:
+    """Generate a 16-char hex span ID from the current time."""
+    t: int = int(time.now() * 1000000000.0)
+    m: int = int(time.monotonic() * 1000000000.0)
+    # XOR high and low 32-bit halves of t with mixing from m
+    hi: int = ((t >> 32) & 4294967295) ^ (m & 4294967295)
+    lo: int = (t & 4294967295) ^ ((m >> 16) & 4294967295)
+    combined: int = (hi << 32) | lo
+    return _int64_hex(combined)
+
+
+# -------------------------------------------------------------- data classes --
+
+
+class Attribute:
+    """A key-value attribute attached to a span or event. Values are always strings."""
+
+    key: str
+    value: str
+
+    def __init__(self, key: str, value: str) -> None:
+        self.key = key
+        self.value = value
+
+
+class Event:
+    """A timestamped named event within a span."""
+
+    name: str
+    timestamp_ns: int
+    attributes: list[Attribute]
+
+    def __init__(self, name: str, timestamp_ns: int, attributes: list[Attribute]) -> None:
+        self.name = name
+        self.timestamp_ns = timestamp_ns
+        self.attributes = attributes
+
+
+class SpanContext:
+    """Immutable identifiers for a span: 128-bit trace ID and 64-bit span ID."""
+
+    trace_id: str
+    span_id: str
+
+    def __init__(self, trace_id: str, span_id: str) -> None:
+        self.trace_id = trace_id
+        self.span_id = span_id
+
+
+class Span:
+    """A single unit of work within a trace."""
+
+    name: str
+    context: SpanContext
+    parent_span_id: str
+    start_time_ns: int
+    end_time_ns: int
+    attributes: list[Attribute]
+    events: list[Event]
+    status: int
+    status_message: str
+
+    def __init__(self, name: str, context: SpanContext, parent_span_id: str = "", start_time_ns: int = 0) -> None:
+        self.name = name
+        self.context = context
+        self.parent_span_id = parent_span_id
+        if start_time_ns == 0:
+            self.start_time_ns = now_ns()
+        else:
+            self.start_time_ns = start_time_ns
+        self.end_time_ns = 0
+        self.attributes = []
+        self.events = []
+        self.status = STATUS_UNSET
+        self.status_message = ""
+
+    def set_attribute(self, key: str, value: str) -> None:
+        """Add or update a string attribute on this span."""
+        a: Attribute = Attribute(key, value)
+        self.attributes.append(a)
+
+    def add_event(self, name: str, timestamp_ns: int = 0, attributes: list[Attribute] = []) -> None:
+        """Record a named event on this span."""
+        ts: int = timestamp_ns
+        if ts == 0:
+            ts = now_ns()
+        e: Event = Event(name, ts, attributes)
+        self.events.append(e)
+
+    def set_status(self, status: int, message: str = "") -> None:
+        """Set the span status (STATUS_UNSET, STATUS_OK, or STATUS_ERROR)."""
+        self.status = status
+        self.status_message = message
+
+    def end(self, end_time_ns: int = 0) -> None:
+        """Mark the span as ended."""
+        if end_time_ns == 0:
+            self.end_time_ns = now_ns()
+        else:
+            self.end_time_ns = end_time_ns
+
+
+class Tracer:
+    """Creates and collects spans for a named service."""
+
+    service_name: str
+    _spans: list[Span]
+
+    def __init__(self, service_name: str) -> None:
+        self.service_name = service_name
+        self._spans = []
+
+    def start_span(self, name: str, parent: Span = None) -> Span:
+        """Start a new span. Generates a new trace ID for a root span, or inherits from parent."""
+        tid: str = ""
+        pid: str = ""
+        if parent is None:
+            tid = new_trace_id()
+        else:
+            tid = parent.context.trace_id
+            pid = parent.context.span_id
+        sid: str = new_span_id()
+        ctx: SpanContext = SpanContext(tid, sid)
+        s: Span = Span(name, ctx, pid, now_ns())
+        self._spans.append(s)
+        return s
+
+    def spans(self) -> list[Span]:
+        """Return all spans recorded so far."""
+        return self._spans
+
+    def clear(self) -> None:
+        """Remove all recorded spans."""
+        self._spans = []

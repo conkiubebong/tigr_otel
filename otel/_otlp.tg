@@ -1,0 +1,125 @@
+"""OTLP protobuf encoding for Tigr spans.
+
+Encodes a Tracer's spans as an ExportTraceServiceRequest protobuf message
+(opentelemetry-proto/trace/v1/trace.proto) using manual field encoding.
+
+The returned list[int] is a byte buffer where each element is one byte (0..255).
+"""
+
+from otel._proto import field_len, field_i64, field_varint, hex_to_bytes, utf8_encode
+from otel._span import Tracer, Span, Attribute, STATUS_UNSET
+
+
+def _encode_anyvalue_string(value: str) -> list[int]:
+    """Encode AnyValue { string_value: string } — field 1, wire LEN."""
+    out: list[int] = []
+    val_bytes: list[int] = utf8_encode(value)
+    field_len(out, 1, val_bytes)
+    return out
+
+
+def _encode_keyvalue(key: str, value: str) -> list[int]:
+    """Encode a KeyValue { key: string, value: AnyValue } message."""
+    out: list[int] = []
+    key_bytes: list[int] = utf8_encode(key)
+    field_len(out, 1, key_bytes)
+    av_bytes: list[int] = _encode_anyvalue_string(value)
+    field_len(out, 2, av_bytes)
+    return out
+
+
+def _encode_status(code: int, message: str) -> list[int]:
+    """Encode a Status { message: string, code: int } message.
+
+    Status proto3 field numbers: 2 = message, 3 = code.
+    """
+    out: list[int] = []
+    if len(message) > 0:
+        msg_bytes: list[int] = utf8_encode(message)
+        field_len(out, 2, msg_bytes)
+    if code != STATUS_UNSET:
+        field_varint(out, 3, code)
+    return out
+
+
+def _encode_span(s: Span) -> list[int]:
+    """Encode a single Span as proto bytes."""
+    out: list[int] = []
+
+    # field 1: trace_id bytes (16 bytes from 32-char hex)
+    tid_bytes: list[int] = hex_to_bytes(s.context.trace_id)
+    field_len(out, 1, tid_bytes)
+
+    # field 2: span_id bytes (8 bytes from 16-char hex)
+    sid_bytes: list[int] = hex_to_bytes(s.context.span_id)
+    field_len(out, 2, sid_bytes)
+
+    # field 4: parent_span_id bytes (only for child spans)
+    if len(s.parent_span_id) > 0:
+        pid_bytes: list[int] = hex_to_bytes(s.parent_span_id)
+        field_len(out, 4, pid_bytes)
+
+    # field 5: name string
+    name_bytes: list[int] = utf8_encode(s.name)
+    field_len(out, 5, name_bytes)
+
+    # field 6: start_time_unix_nano (fixed64)
+    field_i64(out, 6, s.start_time_ns)
+
+    # field 7: end_time_unix_nano (fixed64, only if ended)
+    if s.end_time_ns != 0:
+        field_i64(out, 7, s.end_time_ns)
+
+    # field 9: attributes (repeated KeyValue)
+    j: int = 0
+    while j < len(s.attributes):
+        attr: Attribute = s.attributes[j]
+        kv: list[int] = _encode_keyvalue(attr.key, attr.value)
+        field_len(out, 9, kv)
+        j += 1
+
+    # field 15: status (only if set)
+    if s.status != STATUS_UNSET:
+        status_bytes: list[int] = _encode_status(s.status, s.status_message)
+        field_len(out, 15, status_bytes)
+
+    return out
+
+
+def encode_traces_otlp(tracer: Tracer) -> list[int]:
+    """Encode all spans in a Tracer as an ExportTraceServiceRequest proto message.
+
+    Returns a list[int] byte buffer where each element is a byte (0..255).
+
+    Wire layout:
+      ExportTraceServiceRequest
+        field 1: ResourceSpans
+          field 1: Resource
+            field 1: KeyValue (service.name)
+          field 2: ScopeSpans
+            field 1: Span (repeated)
+    """
+    # Build ScopeSpans body: one Span repeated field per span
+    ss_bytes: list[int] = []
+    span_list: list[Span] = tracer.spans()
+    i: int = 0
+    while i < len(span_list):
+        span_bytes: list[int] = _encode_span(span_list[i])
+        field_len(ss_bytes, 1, span_bytes)
+        i += 1
+
+    # Build Resource body: service.name attribute
+    res_bytes: list[int] = []
+    sn_kv: list[int] = _encode_keyvalue("service.name", tracer.service_name)
+    field_len(res_bytes, 1, sn_kv)
+
+    # Build ResourceSpans body: Resource + ScopeSpans
+    rs_bytes: list[int] = []
+    field_len(rs_bytes, 1, res_bytes)
+    field_len(rs_bytes, 2, ss_bytes)
+
+    # Wrap in ExportTraceServiceRequest
+    out: list[int] = []
+    field_len(out, 1, rs_bytes)
+
+    return out

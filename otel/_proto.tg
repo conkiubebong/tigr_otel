@@ -1,0 +1,146 @@
+"""Low-level Protocol Buffers wire encoding for OTLP trace export.
+
+All values encoded here are non-negative (field tags, lengths, timestamps,
+status codes). Packed-bytes helpers for callers that want 8 bytes per int slot.
+"""
+
+WIRE_VARINT: int = 0
+WIRE_I64: int = 1
+WIRE_LEN: int = 2
+
+_HEX_CHARS: str = "0123456789abcdef"
+
+
+# ------------------------------------------------------------------ varint --
+
+
+def put_varint(out: list[int], v: int) -> None:
+    """Append `v` as a base-128 varint. `v` must be >= 0."""
+    while v >= 128:
+        out.append((v & 127) | 128)
+        v = v >> 7
+    out.append(v)
+
+
+# ---------------------------------------------------------------- field tag --
+
+
+def put_tag(out: list[int], field: int, wire: int) -> None:
+    """Append the protobuf field tag (field << 3 | wire) as a varint."""
+    put_varint(out, (field << 3) | wire)
+
+
+# ------------------------------------------------------------- fixed 64-bit --
+
+
+def put_fixed64_le(out: list[int], v: int) -> None:
+    """Append 8 bytes of `v` in little-endian order. `v` must be >= 0."""
+    out.append(v & 255)
+    out.append((v >> 8) & 255)
+    out.append((v >> 16) & 255)
+    out.append((v >> 24) & 255)
+    out.append((v >> 32) & 255)
+    out.append((v >> 40) & 255)
+    out.append((v >> 48) & 255)
+    out.append((v >> 56) & 255)
+
+
+# -------------------------------------------------------- length-delimited --
+
+
+def put_len_bytes(out: list[int], data: list[int]) -> None:
+    """Append varint(len(data)) followed by the bytes of `data`."""
+    put_varint(out, len(data))
+    i: int = 0
+    while i < len(data):
+        out.append(data[i])
+        i += 1
+
+
+def field_len(out: list[int], field: int, data: list[int]) -> None:
+    """Append a length-delimited field (string, bytes, embedded message)."""
+    put_tag(out, field, WIRE_LEN)
+    put_len_bytes(out, data)
+
+
+def field_i64(out: list[int], field: int, v: int) -> None:
+    """Append a fixed-64 field (wire type 1, 8 bytes little-endian)."""
+    put_tag(out, field, WIRE_I64)
+    put_fixed64_le(out, v)
+
+
+def field_varint(out: list[int], field: int, v: int) -> None:
+    """Append a varint field (wire type 0)."""
+    put_tag(out, field, WIRE_VARINT)
+    put_varint(out, v)
+
+
+# -------------------------------------------------------------- string/hex --
+
+
+def _hex_nibble(c: str) -> int:
+    """Value of one hex character (lowercase or uppercase)."""
+    n: int = ord(c)
+    if n >= 48 and n <= 57:
+        return n - 48
+    if n >= 97 and n <= 102:
+        return n - 87
+    if n >= 65 and n <= 70:
+        return n - 55
+    return 0
+
+
+def hex_to_bytes(s: str) -> list[int]:
+    """Decode a hex string (even length) to a byte list."""
+    out: list[int] = []
+    i: int = 0
+    n: int = len(s)
+    while i + 1 < n:
+        b: int = (_hex_nibble(s[i]) << 4) | _hex_nibble(s[i + 1])
+        out.append(b)
+        i += 2
+    return out
+
+
+def utf8_encode(s: str) -> list[int]:
+    """Encode a string to UTF-8 bytes."""
+    out: list[int] = []
+    i: int = 0
+    while i < len(s):
+        cp: int = ord(s[i])
+        if cp < 128:
+            out.append(cp)
+        elif cp < 2048:
+            out.append(0xC0 | (cp >> 6))
+            out.append(0x80 | (cp & 63))
+        elif cp < 65536:
+            out.append(0xE0 | (cp >> 12))
+            out.append(0x80 | ((cp >> 6) & 63))
+            out.append(0x80 | (cp & 63))
+        else:
+            out.append(0xF0 | (cp >> 18))
+            out.append(0x80 | ((cp >> 12) & 63))
+            out.append(0x80 | ((cp >> 6) & 63))
+            out.append(0x80 | (cp & 63))
+        i += 1
+    return out
+
+
+# -------------------------------------------------------- packed-bytes API --
+
+
+def make_buf(n: int) -> list[int]:
+    """Allocate a packed byte buffer for `n` bytes (8 bytes packed per int)."""
+    return [0] * ((n + 7) // 8)
+
+
+def byte_at(data: list[int], i: int) -> int:
+    """Read the i-th byte from a packed byte buffer."""
+    return (data[i >> 3] >> ((i & 7) << 3)) & 255
+
+
+def set_byte(data: list[int], i: int, v: int) -> None:
+    """Write byte `v` at position `i` in a packed byte buffer."""
+    shift: int = (i & 7) << 3
+    mask: int = 255 << shift
+    data[i >> 3] = (data[i >> 3] & ~mask) | ((v & 255) << shift)

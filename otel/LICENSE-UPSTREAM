@@ -1,0 +1,7 @@
+Upstream: opentelemetry-rust
+Source:   https://github.com/open-telemetry/opentelemetry-rust
+License:  Apache License, Version 2.0
+
+This module is a port of opentelemetry-rust to the Tigr language.
+The original work is copyright its respective authors and contributors,
+licensed under the Apache License, Version 2.0.

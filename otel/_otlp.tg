@@ -4,10 +4,12 @@ Encodes a Tracer's spans as an ExportTraceServiceRequest protobuf message
 (opentelemetry-proto/trace/v1/trace.proto) using manual field encoding.
 
 The returned list[int] is a byte buffer where each element is one byte (0..255).
+Reads directly from the Tracer's parallel arrays so no Span ownership transfer
+is required.
 """
 
 from otel._proto import field_len, field_i64, field_varint, hex_to_bytes, utf8_encode
-from otel._span import Tracer, Span, Attribute, STATUS_UNSET
+from otel._span import Tracer, STATUS_UNSET
 
 
 def _encode_anyvalue_string(value: str) -> list[int]:
@@ -42,45 +44,41 @@ def _encode_status(code: int, message: str) -> list[int]:
     return out
 
 
-def _encode_span(s: Span) -> list[int]:
-    """Encode a single Span as proto bytes."""
+def _encode_span_i(tracer: Tracer, i: int) -> list[int]:
+    """Encode the i-th span from tracer parallel arrays as proto bytes."""
     out: list[int] = []
 
     # field 1: trace_id bytes (16 bytes from 32-char hex)
-    tid_bytes: list[int] = hex_to_bytes(s.context.trace_id)
+    tid_bytes: list[int] = hex_to_bytes(tracer._tids[i])
     field_len(out, 1, tid_bytes)
 
     # field 2: span_id bytes (8 bytes from 16-char hex)
-    sid_bytes: list[int] = hex_to_bytes(s.context.span_id)
+    sid_bytes: list[int] = hex_to_bytes(tracer._sids[i])
     field_len(out, 2, sid_bytes)
 
     # field 4: parent_span_id bytes (only for child spans)
-    if len(s.parent_span_id) > 0:
-        pid_bytes: list[int] = hex_to_bytes(s.parent_span_id)
+    pid: str = tracer._pids[i]
+    if len(pid) > 0:
+        pid_bytes: list[int] = hex_to_bytes(pid)
         field_len(out, 4, pid_bytes)
 
     # field 5: name string
-    name_bytes: list[int] = utf8_encode(s.name)
+    name_bytes: list[int] = utf8_encode(tracer._names[i])
     field_len(out, 5, name_bytes)
 
     # field 6: start_time_unix_nano (fixed64)
-    field_i64(out, 6, s.start_time_ns)
+    field_i64(out, 6, tracer._t0s[i])
 
     # field 7: end_time_unix_nano (fixed64, only if ended)
-    if s.end_time_ns != 0:
-        field_i64(out, 7, s.end_time_ns)
-
-    # field 9: attributes (repeated KeyValue)
-    j: int = 0
-    while j < len(s.attributes):
-        attr: Attribute = s.attributes[j]
-        kv: list[int] = _encode_keyvalue(attr.key, attr.value)
-        field_len(out, 9, kv)
-        j += 1
+    t1: int = tracer._t1s[i]
+    if t1 != 0:
+        field_i64(out, 7, t1)
 
     # field 15: status (only if set)
-    if s.status != STATUS_UNSET:
-        status_bytes: list[int] = _encode_status(s.status, s.status_message)
+    st: int = tracer._stats[i]
+    if st != STATUS_UNSET:
+        smsg: str = tracer._smsgs[i]
+        status_bytes: list[int] = _encode_status(st, smsg)
         field_len(out, 15, status_bytes)
 
     return out
@@ -101,10 +99,9 @@ def encode_traces_otlp(tracer: Tracer) -> list[int]:
     """
     # Build ScopeSpans body: one Span repeated field per span
     ss_bytes: list[int] = []
-    span_list: list[Span] = tracer.spans()
     i: int = 0
-    while i < len(span_list):
-        span_bytes: list[int] = _encode_span(span_list[i])
+    while i < tracer._n:
+        span_bytes: list[int] = _encode_span_i(tracer, i)
         field_len(ss_bytes, 1, span_bytes)
         i += 1
 

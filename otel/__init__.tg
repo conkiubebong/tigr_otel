@@ -8,7 +8,7 @@ Scope: traces only — spans, attributes, events, in-memory export, OTLP encodin
 """
 
 from otel._span import STATUS_UNSET, STATUS_OK, STATUS_ERROR
-from otel._span import Attribute, Event, SpanContext, Span, Tracer
+from otel._span import SpanContext, Span, Tracer
 from otel._span import now_ns, new_trace_id, new_span_id
 from otel._otlp import encode_traces_otlp
-from otel._proto import make_buf, byte_at, set_byte
+from otel._proto import make_buf, byte_at, set_byte, put_varint, hex_to_bytes, utf8_encode

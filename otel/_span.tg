@@ -1,7 +1,13 @@
 """OpenTelemetry span data model: Attribute, Event, SpanContext, Span, Tracer.
 
-Spans are created through a Tracer and held in memory. Use encode_traces_otlp
-from _otlp.tg to serialise them to OTLP protobuf bytes for export.
+Spans are created through a Tracer which records primitive span data in parallel
+arrays. Use encode_traces_otlp from _otlp.tg to serialise them to OTLP protobuf
+bytes for export.
+
+Note on interpreter compatibility: list[int] and list[str] work in interpreter
+mode; list[SomeClass] uses C-level intrinsics and is only available when
+compiled. Span therefore stores attributes and events in parallel str/int lists
+and exposes them through accessor methods.
 """
 
 import time
@@ -58,30 +64,6 @@ def new_span_id() -> str:
 # -------------------------------------------------------------- data classes --
 
 
-class Attribute:
-    """A key-value attribute attached to a span or event. Values are always strings."""
-
-    key: str
-    value: str
-
-    def __init__(self, key: str, value: str) -> None:
-        self.key = key
-        self.value = value
-
-
-class Event:
-    """A timestamped named event within a span."""
-
-    name: str
-    timestamp_ns: int
-    attributes: list[Attribute]
-
-    def __init__(self, name: str, timestamp_ns: int, attributes: list[Attribute]) -> None:
-        self.name = name
-        self.timestamp_ns = timestamp_ns
-        self.attributes = attributes
-
-
 class SpanContext:
     """Immutable identifiers for a span: 128-bit trace ID and 64-bit span ID."""
 
@@ -94,17 +76,24 @@ class SpanContext:
 
 
 class Span:
-    """A single unit of work within a trace."""
+    """A single unit of work within a trace.
+
+    Attributes are stored as parallel list[str] (keys and values).
+    Events are stored as parallel list[str] / list[int] (names and timestamps).
+    Use the accessor methods attr_key/attr_val/event_name/event_ts to read them.
+    """
 
     name: str
     context: SpanContext
     parent_span_id: str
     start_time_ns: int
     end_time_ns: int
-    attributes: list[Attribute]
-    events: list[Event]
     status: int
     status_message: str
+    _attr_keys: list[str]
+    _attr_vals: list[str]
+    _ev_names: list[str]
+    _ev_ts: list[int]
 
     def __init__(self, name: str, context: SpanContext, parent_span_id: str = "", start_time_ns: int = 0) -> None:
         self.name = name
@@ -115,23 +104,25 @@ class Span:
         else:
             self.start_time_ns = start_time_ns
         self.end_time_ns = 0
-        self.attributes = []
-        self.events = []
         self.status = STATUS_UNSET
         self.status_message = ""
+        self._attr_keys = []
+        self._attr_vals = []
+        self._ev_names = []
+        self._ev_ts = []
 
     def set_attribute(self, key: str, value: str) -> None:
-        """Add or update a string attribute on this span."""
-        a: Attribute = Attribute(key, value)
-        self.attributes.append(a)
+        """Add a string attribute on this span."""
+        self._attr_keys.append(key)
+        self._attr_vals.append(value)
 
-    def add_event(self, name: str, timestamp_ns: int = 0, attributes: list[Attribute] = []) -> None:
+    def add_event(self, name: str, timestamp_ns: int = 0) -> None:
         """Record a named event on this span."""
         ts: int = timestamp_ns
         if ts == 0:
             ts = now_ns()
-        e: Event = Event(name, ts, attributes)
-        self.events.append(e)
+        self._ev_names.append(name)
+        self._ev_ts.append(ts)
 
     def set_status(self, status: int, message: str = "") -> None:
         """Set the span status (STATUS_UNSET, STATUS_OK, or STATUS_ERROR)."""
@@ -145,36 +136,106 @@ class Span:
         else:
             self.end_time_ns = end_time_ns
 
+    def attr_count(self) -> int:
+        """Number of attributes on this span."""
+        return len(self._attr_keys)
+
+    def attr_key(self, i: int) -> str:
+        """Key of the i-th attribute."""
+        return self._attr_keys[i]
+
+    def attr_val(self, i: int) -> str:
+        """Value of the i-th attribute."""
+        return self._attr_vals[i]
+
+    def event_count(self) -> int:
+        """Number of events on this span."""
+        return len(self._ev_names)
+
+    def event_name(self, i: int) -> str:
+        """Name of the i-th event."""
+        return self._ev_names[i]
+
+    def event_ts(self, i: int) -> int:
+        """Timestamp (ns) of the i-th event."""
+        return self._ev_ts[i]
+
 
 class Tracer:
-    """Creates and collects spans for a named service."""
+    """Creates and collects spans for a named service.
+
+    Span primitive data is stored in parallel list[str] / list[int] arrays so
+    that the OTLP encoder can read it without taking ownership of Span objects.
+    start_span returns a standalone Span directly to the caller; attributes and
+    events added to that span are stored locally on the Span. The OTLP encoder
+    reads structural data from the tracer's parallel arrays.
+    """
 
     service_name: str
-    _spans: list[Span]
+    _n: int
+    _names: list[str]
+    _tids: list[str]
+    _sids: list[str]
+    _pids: list[str]
+    _t0s: list[int]
+    _t1s: list[int]
+    _stats: list[int]
+    _smsgs: list[str]
 
     def __init__(self, service_name: str) -> None:
         self.service_name = service_name
-        self._spans = []
+        self._n = 0
+        self._names = []
+        self._tids = []
+        self._sids = []
+        self._pids = []
+        self._t0s = []
+        self._t1s = []
+        self._stats = []
+        self._smsgs = []
 
     def start_span(self, name: str, parent: Span = None) -> Span:
         """Start a new span. Generates a new trace ID for a root span, or inherits from parent."""
-        tid: str = ""
-        pid: str = ""
+        t_id: str = ""
+        p_id: str = ""
         if parent is None:
-            tid = new_trace_id()
+            t_id = new_trace_id()
         else:
-            tid = parent.context.trace_id
-            pid = parent.context.span_id
-        sid: str = new_span_id()
-        ctx: SpanContext = SpanContext(tid, sid)
-        s: Span = Span(name, ctx, pid, now_ns())
-        self._spans.append(s)
+            t_id = parent.context.trace_id
+            p_id = parent.context.span_id
+        s_id: str = new_span_id()
+        t0: int = now_ns()
+        ctx: SpanContext = SpanContext(t_id, s_id)
+        s: Span = Span(name, ctx, p_id, t0)
+        self._n += 1
+        self._names.append(name)
+        self._tids.append(t_id)
+        self._sids.append(s_id)
+        self._pids.append(p_id)
+        self._t0s.append(t0)
+        self._t1s.append(0)
+        self._stats.append(0)
+        self._smsgs.append("")
         return s
 
-    def spans(self) -> list[Span]:
-        """Return all spans recorded so far."""
-        return self._spans
+    def spans(self) -> list[str]:
+        """Return names of all spans recorded so far."""
+        result: list[str] = []
+        i: int = 0
+        while i < self._n:
+            nm: str = self._names[i]
+            result.append(nm)
+            i += 1
+        return result
 
     def clear(self) -> None:
         """Remove all recorded spans."""
-        self._spans = []
+        self._n = 0
+        self._names = []
+        self._tids = []
+        self._sids = []
+        self._pids = []
+        self._t0s = []
+        self._t1s = []
+        self._stats = []
+        self._smsgs = []

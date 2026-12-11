@@ -1,5 +1,5 @@
 # Tests for tigr-otel. Run from the repository root:
-#   daomai run --strict tests\test_otel.tg
+#   daomai run --strict --path . tests\test_otel.tg
 import sys
 import otel
 
@@ -40,19 +40,26 @@ t: T = T()
 
 def varint_bytes(v: int) -> list[int]:
     out: list[int] = []
-    otel._proto.put_varint(out, v)
+    otel.put_varint(out, v)
     return out
 
-t.eq_int("varint 0 len", len(varint_bytes(0)), 1)
-t.eq_int("varint 0 val", varint_bytes(0)[0], 0)
-t.eq_int("varint 127 len", len(varint_bytes(127)), 1)
-t.eq_int("varint 127 val", varint_bytes(127)[0], 127)
-t.eq_int("varint 128 len", len(varint_bytes(128)), 2)
-t.eq_int("varint 128 b0", varint_bytes(128)[0], 128)
-t.eq_int("varint 128 b1", varint_bytes(128)[1], 1)
-t.eq_int("varint 300 len", len(varint_bytes(300)), 2)
-t.eq_int("varint 300 b0", varint_bytes(300)[0], 172)
-t.eq_int("varint 300 b1", varint_bytes(300)[1], 2)
+vb0: list[int] = varint_bytes(0)
+t.eq_int("varint 0 len", len(vb0), 1)
+t.eq_int("varint 0 val", vb0[0], 0)
+
+vb127: list[int] = varint_bytes(127)
+t.eq_int("varint 127 len", len(vb127), 1)
+t.eq_int("varint 127 val", vb127[0], 127)
+
+vb128: list[int] = varint_bytes(128)
+t.eq_int("varint 128 len", len(vb128), 2)
+t.eq_int("varint 128 b0", vb128[0], 128)
+t.eq_int("varint 128 b1", vb128[1], 1)
+
+vb300: list[int] = varint_bytes(300)
+t.eq_int("varint 300 len", len(vb300), 2)
+t.eq_int("varint 300 b0", vb300[0], 172)
+t.eq_int("varint 300 b1", vb300[1], 2)
 
 # --- ID helpers ---------------------------------------------------------------
 
@@ -82,15 +89,15 @@ t.eq_int("root status unset", root.status, otel.STATUS_UNSET)
 # set_attribute
 root.set_attribute("http.method", "GET")
 root.set_attribute("http.url", "https://example.com/api")
-t.eq_int("root attrs count", len(root.attributes), 2)
-t.eq_str("root attr key", root.attributes[0].key, "http.method")
-t.eq_str("root attr val", root.attributes[0].value, "GET")
+t.eq_int("root attrs count", root.attr_count(), 2)
+t.eq_str("root attr key", root.attr_key(0), "http.method")
+t.eq_str("root attr val", root.attr_val(0), "GET")
 
 # add_event
 root.add_event("request-received")
-t.eq_int("root events count", len(root.events), 1)
-t.eq_str("root event name", root.events[0].name, "request-received")
-t.check("root event ts > 0", root.events[0].timestamp_ns > 0)
+t.eq_int("root events count", root.event_count(), 1)
+t.eq_str("root event name", root.event_name(0), "request-received")
+t.check("root event ts > 0", root.event_ts(0) > 0)
 
 # child span inherits trace_id
 child: otel.Span = tr.start_span("child-op", root)
@@ -113,15 +120,16 @@ t.check("child end_time > 0", child.end_time_ns > 0)
 root.end()
 t.check("root end_time > 0", root.end_time_ns > 0)
 
-# tracer.spans() returns both
-all_spans: list[otel.Span] = tr.spans()
-t.eq_int("tracer has 2 spans", len(all_spans), 2)
-t.eq_str("first span name", all_spans[0].name, "root-op")
-t.eq_str("second span name", all_spans[1].name, "child-op")
+# tracer.spans() returns names of both spans
+span_names: list[str] = tr.spans()
+t.eq_int("tracer has 2 spans", len(span_names), 2)
+t.eq_str("first span name", span_names[0], "root-op")
+t.eq_str("second span name", span_names[1], "child-op")
 
 # tracer.clear()
 tr.clear()
-t.eq_int("tracer cleared", len(tr.spans()), 0)
+cleared: list[str] = tr.spans()
+t.eq_int("tracer cleared", len(cleared), 0)
 
 # --- OTLP encoding ------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-"""tigr-otel: OpenTelemetry traces for Tigr.
+"""tigr_otel: OpenTelemetry traces for Tigr.
 
 Create spans with a Tracer, record attributes and events, then export to
 OTLP protobuf bytes for forwarding to any OpenTelemetry collector.

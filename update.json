@@ -1,6 +1,10 @@
 {
   "name": "tigr_otel",
   "description": "OpenTelemetry for Tigr: create and export spans/traces, OTLP protobuf wire encoding. Port of opentelemetry-rust (Apache-2.0).",
+  "summary": "OpenTelemetry traces: create spans and encode them as OTLP protobuf bytes (port of opentelemetry-rust); no metrics, logs, propagation or network export.",
+  "domain": "observability",
+  "use_when": "Use it to build trace spans and OTLP bytes; the encoding is incomplete (no end time, status, attributes), so check limits first.",
+  "keywords": ["opentelemetry", "otel", "otlp", "tracing", "span", "trace", "protobuf", "telemetry"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {

@@ -1,4 +1,4 @@
-# Tests for tigr-otel. Run from the repository root:
+# Tests for tigr_otel. Run from the repository root:
 #   daomai run --strict --path . tests\test_otel.tg
 import sys
 import otel
@@ -155,6 +155,6 @@ t.eq_int("STATUS_UNSET is 0", otel.STATUS_UNSET, 0)
 t.eq_int("STATUS_OK is 1", otel.STATUS_OK, 1)
 t.eq_int("STATUS_ERROR is 2", otel.STATUS_ERROR, 2)
 
-print("tigr-otel: passed=" + str(t.passed) + " failed=" + str(t.failed))
+print("tigr_otel: passed=" + str(t.passed) + " failed=" + str(t.failed))
 if t.failed != 0:
     sys.exit(1)

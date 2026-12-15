@@ -1,4 +1,4 @@
-# tigr-otel documentation
+# tigr_otel documentation
 
 - [Spans](spans.md): tracers, parent and child spans, attributes, events, status, IDs.
 - [OTLP encoding](export.md): turning a tracer into protobuf bytes, what those bytes contain, byte helpers.

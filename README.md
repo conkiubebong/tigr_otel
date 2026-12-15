@@ -1,4 +1,4 @@
-# tigr-otel
+# tigr_otel
 
 OpenTelemetry traces for Tigr: create spans and encode them as OTLP protobuf bytes. A port of [opentelemetry-rust](https://github.com/open-telemetry/opentelemetry-rust). Verified on Windows x64.
 
@@ -9,7 +9,7 @@ Traces only: no metrics, logs or propagation, and nothing is sent over the netwo
 ## Install
 
 ```
-daomai install tigr-otel
+daomai install tigr_otel
 ```
 
 ## Quick start

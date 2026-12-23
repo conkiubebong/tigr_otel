@@ -8,6 +8,8 @@ Note on interpreter compatibility: list[int] and list[str] work in interpreter
 mode; list[SomeClass] uses C-level intrinsics and is only available when
 compiled. Span therefore stores attributes and events in parallel str/int lists
 and exposes them through accessor methods.
+
+Modified: translated to Tigr from opentelemetry-rust (Apache-2.0); see LICENSE-UPSTREAM.
 """
 
 import time

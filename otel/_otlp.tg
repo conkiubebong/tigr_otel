@@ -6,6 +6,8 @@ Encodes a Tracer's spans as an ExportTraceServiceRequest protobuf message
 The returned list[int] is a byte buffer where each element is one byte (0..255).
 Reads directly from the Tracer's parallel arrays so no Span ownership transfer
 is required.
+
+Modified: translated to Tigr from opentelemetry-rust (Apache-2.0); see LICENSE-UPSTREAM.
 """
 
 from otel._proto import field_len, field_i64, field_varint, hex_to_bytes, utf8_encode

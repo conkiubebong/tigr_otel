@@ -5,6 +5,8 @@ OTLP protobuf bytes for forwarding to any OpenTelemetry collector.
 
 Port of opentelemetry-rust (Apache-2.0).
 Scope: traces only — spans, attributes, events, in-memory export, OTLP encoding.
+
+Modified: translated to Tigr from opentelemetry-rust (Apache-2.0); see LICENSE-UPSTREAM.
 """
 
 from otel._span import STATUS_UNSET, STATUS_OK, STATUS_ERROR

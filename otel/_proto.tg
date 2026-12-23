@@ -2,6 +2,8 @@
 
 All values encoded here are non-negative (field tags, lengths, timestamps,
 status codes). Packed-bytes helpers for callers that want 8 bytes per int slot.
+
+Modified: translated to Tigr from opentelemetry-rust (Apache-2.0); see LICENSE-UPSTREAM.
 """
 
 WIRE_VARINT: int = 0

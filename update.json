@@ -14,7 +14,7 @@
     "protobuf",
     "telemetry"
   ],
-  "latest": "v0.2.1",
+  "latest": "v0.2.2",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-otel/releases/download/v0.1.0/tigr-otel-v0.1.0.zip",
@@ -32,6 +32,12 @@
       "url": "https://github.com/conkiubebong/tigr_otel/releases/download/v0.2.1/tigr_otel-v0.2.1.zip",
       "sha256": "427925fa978f5da34cbadff9ca81f72518766fcebfb89f1bb32fe4ebf26968af",
       "date": "2026-12-15",
+      "dependencies": {}
+    },
+    "v0.2.2": {
+      "url": "https://github.com/conkiubebong/tigr_otel/releases/download/v0.2.2/tigr_otel-v0.2.2.zip",
+      "sha256": "d31121a1a865762e63f31ead125bd03660f1d071fc41b605176f3a29d8bcc77b",
+      "date": "2026-12-24",
       "dependencies": {}
     }
   },
